@@ -2,10 +2,10 @@ package utils
 
 import (
 	"database/sql"
+	"github.com/google/uuid"
 	_ "github.com/mattn/go-sqlite3"
 	"log"
 	"path"
-	"github.com/google/uuid"
 )
 
 type GojamConfig struct {
@@ -21,7 +21,7 @@ func InitDB(filename string) {
 	var err error
 	DB, err = sql.Open("sqlite3", filename)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("Unable to open database: %s", err.Error())
 	}
 }
 
@@ -29,7 +29,7 @@ func NewUUID() string {
 	u := uuid.New()
 	return u.String()
 }
-func CreatePath(dir string, uuid string) (string, string) {
+func CreateSongPath(dir string, uuid string) (string, string) {
 	filename := uuid + ".flac"
 	path := path.Join(dir, filename)
 	return filename, path

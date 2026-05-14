@@ -3,8 +3,10 @@ package routes
 import (
 	"database/sql"
 	"gojam/utils"
+	"log"
 	"net/http"
 	"os"
+	"path"
 	"strconv"
 
 	sq "github.com/Masterminds/squirrel"
@@ -16,9 +18,7 @@ func GetSongs(c *gin.Context) {
 	// Query the database for every song
 	song_rows, err := sq.Select("uuid").From("songs").RunWith(utils.DB).Query()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": err.Error(),
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	// Get the list of songs, particularly their UUID
@@ -38,9 +38,7 @@ func UploadSongs(c *gin.Context) {
 	// Get the files uploaded
 	form, err := c.MultipartForm()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Unable to get multipart/form-data",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -53,24 +51,20 @@ func UploadSongs(c *gin.Context) {
 		song_uuids[i] = song_uuid
 
 		// Create the path and save the file
-		_, song_path := utils.CreatePath(utils.Config.SongsDir, song_uuid)
+		_, song_path := utils.CreateSongPath(utils.Config.SongsDir, song_uuid)
 		c.SaveUploadedFile(song, song_path)
 
 		// Load the flac
 		flac, err := os.Open(song_path)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": "Unable to open FLAC",
-			})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 
 		// Get the metadata
 		metadata, err := tag.ReadFrom(flac)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": "Unable to open metadata",
-			})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 
@@ -95,9 +89,7 @@ func UploadSongs(c *gin.Context) {
 				total_discs,
 			).RunWith(utils.DB).Exec()
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": err.Error(),
-			})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 
@@ -122,9 +114,7 @@ func UploadSongs(c *gin.Context) {
 				).RunWith(utils.DB).Exec()
 
 			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{
-					"error": "Unable to create album",
-				})
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 				return
 			}
 		}
@@ -138,9 +128,7 @@ func UploadSongs(c *gin.Context) {
 				song_uuid,
 			).RunWith(utils.DB).Exec()
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error": "Unable add song entry",
-			})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 
@@ -211,7 +199,7 @@ func DownloadSong(c *gin.Context) {
 	}
 
 	// Create the filename and the path
-	song_filename, song_path := utils.CreatePath(utils.Config.SongsDir, song_uuid)
+	song_filename, song_path := utils.CreateSongPath(utils.Config.SongsDir, song_uuid)
 
 	// If we are pretty printing, then we query the title
 	// If not, we don't
@@ -235,4 +223,32 @@ func DownloadSong(c *gin.Context) {
 	} else {
 		c.FileAttachment(song_path, song_filename)
 	}
+}
+
+func DeleteSong(c *gin.Context) {
+	// Get the UUID
+	song_uuid := c.Param("song_uuid")
+	_, err := sq.Delete("songs").Where(sq.Eq{"uuid": song_uuid}).RunWith(utils.DB).Exec()
+
+	if err != nil {
+		if err == sql.ErrNoRows {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Song not found"})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		}
+		return
+	}
+
+	// Get the flac file path
+	flac_filename := song_uuid + ".flac"
+	flac_path := path.Join(utils.Config.SongsDir, flac_filename)
+	err = os.Remove(flac_path)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"uuid": song_uuid,
+	})
 }

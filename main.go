@@ -2,16 +2,14 @@ package main
 
 import (
 	"errors"
-	"fmt"
-	"gojam/utils"
 	"gojam/routes"
+	"gojam/utils"
 	"log"
 	"os"
 	"path"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
-	"github.com/manifoldco/promptui"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -43,6 +41,8 @@ func runServer() {
 	r.POST("/songs", routes.UploadSongs)
 	// Get song information
 	r.GET("/songs/:song_uuid", routes.GetSongInfo)
+	// Delete a song
+	r.DELETE("/songs/:song_uuid", routes.DeleteSong)
 	// Get the actual song file
 	r.GET("/songs/:song_uuid/download", routes.DownloadSong)
 
@@ -85,21 +85,17 @@ func runServer() {
 }
 
 func setup() {
-	fmt.Println("Welcome to the gojam setup!")
+	// Some base paths
+	userConfigDir, err := os.UserConfigDir()
+	homeDir, _ := os.UserHomeDir()
 
-	prompt := promptui.Prompt{
-		Label: "Path",
-	}
-	musicDir, err := prompt.Run()
-	if err != nil {
-		log.Fatalf("Unable to get input: %s\n", err.Error())
-	}
-
-	// All of the paths
-	userConfigDir, _ := os.UserConfigDir()
+	// All of the directories
+	musicDir := path.Join(homeDir, ".gojam")
 	configDir := path.Join(userConfigDir, "gojam")
-	configFile := path.Join(configDir, "config.toml")
 	songsDir := path.Join(musicDir, "songs")
+
+	// All of the files
+	configFile := path.Join(configDir, "config.toml")
 	databaseFile := path.Join(musicDir, "utils.DB")
 
 	// Assign the config so it can be accessed globally
@@ -110,6 +106,9 @@ func setup() {
 	}
 
 	// Create the directories
+	if err = os.MkdirAll(musicDir, 0755); err != nil {
+		log.Fatalf("Unable to create '%s': %s", musicDir, err.Error())
+	}
 	if err = os.MkdirAll(configDir, 0755); err != nil {
 		log.Fatalf("Unable to create '%s': %s", configDir, err.Error())
 	}
@@ -117,7 +116,7 @@ func setup() {
 		log.Fatalf("Unable to create '%s': %s", songsDir, err.Error())
 	}
 
-	// Create the config
+	// Create the config file
 	config, err := os.Create(configFile)
 	if err != nil {
 		log.Fatalf("Unable to create '%s': %s", configFile, err.Error())
@@ -131,6 +130,7 @@ func setup() {
 	if _, err := config.Write(configData); err != nil {
 		log.Fatalf("Unable to write config: %s", err.Error())
 	}
+	config.Close()
 
 	// Create database
 	database, err := os.Create(databaseFile)
@@ -139,9 +139,8 @@ func setup() {
 	}
 	database.Close()
 
-	// Open the utils.and create some tables
+	// Open the utils and create some tables
 	utils.InitDB(databaseFile)
-
 	utils.DB.Exec(`
 	CREATE TABLE songs (
 		uuid           TEXT,
@@ -199,10 +198,7 @@ func setup() {
 		FOREIGN KEY(song_uuid) REFERENCES songs(uuid)
 	);
 	`)
-
 	utils.DB.Close()
-
-	fmt.Println("Initialized gojam, rerun gojam to start the server!")
 }
 func main() {
 	// When we first run the server, we start the setup
@@ -212,12 +208,12 @@ func main() {
 		log.Fatalf("Unable to find user config folder: %s\n", err.Error())
 	}
 
-	configDir := path.Join(userConfigDir, "gojam", "config.toml")
-	if _, err = os.Stat(configDir); errors.Is(err, os.ErrNotExist) {
+	// Check if the config file exists
+	configFile := path.Join(userConfigDir, "gojam", "config.toml")
+	if _, err = os.Stat(configFile); errors.Is(err, os.ErrNotExist) {
 		// The config doesn't exist, launch setup
 		setup()
-	} else {
-		// Run the server
-		runServer()
 	}
+	// Run the server
+	runServer()
 }

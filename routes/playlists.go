@@ -15,18 +15,16 @@ import (
 
 func GetPlaylists(c *gin.Context) {
 	// Query the database for every song
-	playlist_rows, err := sq.Select("uuid").From("playlists").RunWith(utils.DB).Query()
+	rows, err := sq.Select("uuid").From("playlists").RunWith(utils.DB).Query()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Unable to query playlists",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 	// Get the list of playlists, particularly their UUID
 	playlists := make([]string, 0, 10)
-	for playlist_rows.Next() {
+	for rows.Next() {
 		var uuid string
-		playlist_rows.Scan(&uuid)
+		rows.Scan(&uuid)
 		playlists = append(playlists, uuid)
 	}
 	// Return all playlist UUIDS
@@ -80,14 +78,13 @@ func GetSongsInPlaylist(c *gin.Context) {
 	// Query the database for every song
 	playlist_uuid := c.Param("playlist_uuid")
 
-	songs := make([]string, 0, 10)
 	rows, err := sq.Select("song_uuid").From("playlist_entry").Where(sq.Eq{"playlist_uuid": playlist_uuid}).RunWith(utils.DB).Query()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Unable to query playlist",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
 	// Get the list of songs, particularly their UUID
+	songs := make([]string, 0, 10)
 	for rows.Next() {
 		var uuid string
 		rows.Scan(&uuid)
@@ -106,9 +103,8 @@ func AddSongInPlaylist(c *gin.Context) {
 	// INSERT INTO playlist_entry(playlist_uuid, song_uuid) VALUES(?, ?)
 	_, err := sq.Insert("playlist_entry").Columns("playlist_uuid", "song_uuid").Values(playlist_uuid, song_uuid).RunWith(utils.DB).Exec()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Unable to insert in playlist",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
 	c.String(http.StatusOK, "")
 }
@@ -117,9 +113,8 @@ func DownloadPlaylist(c *gin.Context) {
 	playlist_uuid := c.Param("playlist_uuid")
 	songs, err := sq.Select("song_uuid").From("playlist_entry").Where(sq.Eq{"playlist_uuid": playlist_uuid}).RunWith(utils.DB).Query()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Unable to query playlist",
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
 	// Query the album for the title
 	var playlist_title string
@@ -134,38 +129,66 @@ func DownloadPlaylist(c *gin.Context) {
 		return
 	}
 
-	// Build the archive path and the archive itself
+	// Build the archive path
+	temp_dir := os.TempDir()
 	archive_name := playlist_title + ".zip"
-	archive_path := path.Join("/tmp", archive_name)
-	archive, _ := os.Create(archive_path)
+	archive_path := path.Join(temp_dir, archive_name)
 
+	// Build the archive and the zip writer
+	archive, _ := os.Create(archive_path)
 	zip_archive := zip.NewWriter(archive)
 
 	// Go through every single song, querying it and adding it to the archive
 	for songs.Next() {
-		var song_uuid string
-		var title string
-
-		// We get the song uuid
+		var (
+			song_uuid  string
+			song_title string
+			flac       *os.File
+			zip_entry  io.Writer
+		)
 		songs.Scan(&song_uuid)
+
 		// Get the song
 		song := sq.Select("title").From("songs").Where(sq.Eq{"uuid": song_uuid}).RunWith(utils.DB).QueryRow()
-		_ = song.Scan(&title)
+		err = song.Scan(&song_title)
+		if err != nil {
+			if err == sql.ErrNoRows {
+				c.JSON(http.StatusNotFound, gin.H{"error": "Song title not found"})
+			} else {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			}
+			return
+		}
 
 		// Create the filename and the path
-		song_filename := song_uuid + ".flac"
-		song_path := path.Join(utils.Config.SongsDir, song_filename)
-		archive_filename := title + ".flac"
+		_, song_path := utils.CreateSongPath(utils.Config.SongsDir, song_uuid)
+		filename := song_title + ".flac"
 
-		flac, _ := os.Open(song_path)
-
-		entry, _ := zip_archive.Create(archive_filename)
-		io.Copy(entry, flac)
+		// Open the flac file
+		flac, err = os.Open(song_path)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		// Create the zip entry
+		zip_entry, err = zip_archive.Create(filename)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		// Copy the flac to the zip entry
+		_, err = io.Copy(zip_entry, flac)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 
 		flac.Close()
 	}
 
 	zip_archive.Close()
 	archive.Close()
+
+	// Send the attachment back
 	c.FileAttachment(archive_path, archive_name)
 }

@@ -1,8 +1,8 @@
 package routes
 
 import (
-	"gojam/utils"
 	"github.com/gin-gonic/gin"
+	"gojam/utils"
 	"io"
 	"net/http"
 	"os"
@@ -13,12 +13,10 @@ func StreamSong(c *gin.Context) {
 	song_uuid := c.Param("song_uuid")
 
 	// We open it here, so if there is an error, we can handle it
-	_, song_path := utils.CreatePath(utils.Config.SongsDir, song_uuid)
-	file, err := os.Open(song_path)
+	_, song_path := utils.CreateSongPath(utils.Config.SongsDir, song_uuid)
+	flac, err := os.Open(song_path)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": "Song not found",
-		})
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -32,17 +30,17 @@ func StreamSong(c *gin.Context) {
 		data := make([]byte, 4096)
 
 		// Read the file
-		n, err := file.Read(data)
+		n, err := flac.Read(data)
 		for err != io.EOF {
 			// Create a new chunk so we can send it over the channel
 			chunk := make([]byte, n)
 			copy(chunk, data[:n])
 			ch <- chunk
 
-			n, err = file.Read(data)
+			n, err = flac.Read(data)
 		}
 
-		file.Close()
+		flac.Close()
 	}()
 
 	// Stream the data
