@@ -17,7 +17,6 @@ import (
 func GetAlbums(c *gin.Context) {
 	// Query the database for every album
 	rows, err := sq.Select("uuid").From("albums").RunWith(utils.DB).Query()
-
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

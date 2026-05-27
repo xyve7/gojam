@@ -3,7 +3,6 @@ package routes
 import (
 	"database/sql"
 	"gojam/utils"
-	"log"
 	"net/http"
 	"os"
 	"path"
